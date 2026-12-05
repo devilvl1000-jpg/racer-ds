@@ -1,0 +1,19 @@
+yaml
+name: build-nds
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Установить libnds
+        run: dkp-pacman -Syu --noconfirm nds-dev || dkp-pacman -S --noconfirm nds-dev
+      - name: Сборка
+        run: make
+      - uses: actions/upload-artifact@v4
+        with:
+          name: racer-ds
+          path: racer-ds.nds
