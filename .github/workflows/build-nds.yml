@@ -1,5 +1,5 @@
 yaml
-name: build-nds
+name: Build NDS
 on:
   push:
   workflow_dispatch:
@@ -9,9 +9,7 @@ jobs:
     container: devkitpro/devkitarm:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Установить libnds
-        run: dkp-pacman -Syu --noconfirm nds-dev || dkp-pacman -S --noconfirm nds-dev
-      - name: Сборка
+      - name: Build
         run: make
       - uses: actions/upload-artifact@v4
         with:
