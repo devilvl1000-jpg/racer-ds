@@ -12,7 +12,8 @@ INCLUDES    := source
 GAME_TITLE     := Racer DS 3D
 GAME_SUBTITLE1 := Taxi-style racing
 GAME_SUBTITLE2 := DS Lite port
-GAME_ICON      := $(CURDIR)/icon.bmp
+GAME_ICON      ?= $(CURDIR)/icon.bmp
+export GAME_ICON
 
 ARCH     := -mthumb -mthumb-interwork
 CFLAGS   := -g -Wall -O2 -march=armv5te -mtune=arm946e-s -fomit-frame-pointer -ffast-math $(ARCH)
