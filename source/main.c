@@ -227,17 +227,17 @@ static int nitSw = 0, nitLock = 0;   // тумблер нитро и блоки�
 static int carIdx = 0, trkIdx = 0, nit = 0, nitBtn = 0, gb = 0, gbT = 0, hasGun = 0, ammo = 6, tgt = 0;
 static int cd = 0, flash = 0, msgT = 0, newRec = 0, prevBest = 0, muted = 0, recT[12];   // рекорды: трасса*3 + сложность
 typedef struct { float x, y, z, vx, vy, vz, s, gr; int l, L; u8 r, g, b; float gv; } Fx;
-static Fx fxs[96];   // частицы: дым и огонь
+static Fx fxs[64];   // частицы: дым и огонь
 static Fx *fxSpawn(float x, float y, float z, int r, int g, int b, float s, int life, float vx, float vy, float vz, float gr) {
     static Fx dummy;
-    for (int i = 0; i < 96; i++) if (fxs[i].l <= 0) {
+    for (int i = 0; i < 64; i++) if (fxs[i].l <= 0) {
         fxs[i] = (Fx){x, y, z, vx, vy, vz, s, gr, life, life, (u8)r, (u8)g, (u8)b, 0};
         return &fxs[i];
     }
     return &dummy;
 }
 static void fxStep(void) {
-    for (int i = 0; i < 96; i++) if (fxs[i].l > 0) { fxs[i].l--; fxs[i].vy -= fxs[i].gv; fxs[i].x += fxs[i].vx; fxs[i].y += fxs[i].vy; fxs[i].z += fxs[i].vz; }
+    for (int i = 0; i < 64; i++) if (fxs[i].l > 0) { fxs[i].l--; fxs[i].vy -= fxs[i].gv; fxs[i].x += fxs[i].vx; fxs[i].y += fxs[i].vy; fxs[i].z += fxs[i].vz; }
 }
 static int fwN = 0;   // счётчик салюта
 static int inCar = 0;   // вид из салона (кнопка A)
@@ -328,7 +328,7 @@ static void resetCar(void) {
         cars[i].x = cars[i].bx;
     }
     for (int i = 0; i < 7; i++) rcT[i] = 0;
-    for (int i = 0; i < 96; i++) fxs[i].l = 0;
+    for (int i = 0; i < 64; i++) fxs[i].l = 0;
     shield = 0;
 }
 static void applyTheme(void) {
@@ -741,11 +741,10 @@ static void update(void) {
 // ================= 3D (верхний экран) =================
 static float cEx, cEy, cEz, cFx, cFy, cFz, cRx, cRz, cUx, cUy, cUz;
 
+// Поворот камеры делает железо (матрица), процессору остаётся вычесть позицию камеры и перевести в фиксированную запятую.
+// 102.4 = 4096 / 40: единица вершины v16 равна 1/40 мира, дальность до 320 единиц влезает в диапазон +-8.
 static inline void V(float x, float y, float z) {
-    float dx = x - cEx, dy = y - cEy, dz = z - cEz;
-    glVertex3f((dx * cRx + dz * cRz) * VS,
-               (dx * cUx + dy * cUy + dz * cUz) * VS,
-               -(dx * cFx + dy * cFy + dz * cFz) * VS);
+    glVertex3v16((v16)((x - cEx) * 102.4f), (v16)((y - cEy) * 102.4f), (v16)((z - cEz) * 102.4f));
 }
 static void band(int i, int j, float a, float b, u16 c) {
     glColor(c);
@@ -787,12 +786,35 @@ static void cone(float x, float z, float y0, float y1, float r, u16 c) {
         V(x, y1, z);
     }
 }
-static void tree(float x, float z, float hgt, u16 c) {   // ствол и два яруса кроны
-    int r5 = R5(c), g5 = G5(c), b5 = B5(c);
-    u16 lt = RGB(r5 * 5 / 4 > 31 ? 31 : r5 * 5 / 4, g5 * 5 / 4 > 31 ? 31 : g5 * 5 / 4, b5 * 5 / 4 > 31 ? 31 : b5 * 5 / 4);
-    box(x, 0, z, 0, 1, 0.3f, 2.4f, 0.3f, 12, 8, 4);
-    cone(x, z, 1.8f, hgt, 2.4f, c);
-    cone(x, z, hgt * 0.55f, hgt + 2.4f, 1.6f, lt);
+static int br2(int v);
+// Дымка вдали: цвета предметов смешиваются с цветом горизонта по расстоянию (целые числа, без дробных).
+static int fgR = 20, fgG = 24, fgB = 30;
+static inline int fgi(int v, int f, int t) { return v + (((f - v) * t) >> 5); }
+static inline u16 fogc(u16 c, int t) { return RGB(fgi(R5(c), fgR, t), fgi(G5(c), fgG, t), fgi(B5(c), fgB, t)); }
+static void boxF(float cx, float cy, float cz, float fx, float fz, float hw, float h, float hl, int r, int g, int b, int t) {
+    box(cx, cy, cz, fx, fz, hw, h, hl, fgi(r, fgR, t), fgi(g, fgG, t), fgi(b, fgB, t));
+}
+// Тень под машиной и красные стоп-сигналы сзади
+static void carDeco(float x, float z, float tx, float tz, int mi) {
+    // стоп-сигналы посажены на заднюю стенку каждой модели (координаты из данных моделей), тень не шире кузова
+    static const float LT[3][5] = {{0.56f, 0.53f, 0.67f, -2.055f, 0.13f}, {0.62f, 0.54f, 0.66f, -2.045f, 0.15f}, {0.27f, 0.48f, 0.62f, -2.09f, 0.11f}};
+    float rx = -tz, rz = tx;
+    glColor(RGB(5, 5, 7));
+    V(x - tx * 1.95f - rx * 0.8f, 0.06f, z - tz * 1.95f - rz * 0.8f); V(x - tx * 1.95f + rx * 0.8f, 0.06f, z - tz * 1.95f + rz * 0.8f);
+    V(x + tx * 1.95f + rx * 0.8f, 0.06f, z + tz * 1.95f + rz * 0.8f); V(x + tx * 1.95f - rx * 0.8f, 0.06f, z + tz * 1.95f - rz * 0.8f);
+    glColor(RGB(31, 3, 3));
+    for (int s2 = -1; s2 <= 1; s2 += 2) {
+        float cx = x + tx * LT[mi][3] + rx * LT[mi][0] * s2, cz = z + tz * LT[mi][3] + rz * LT[mi][0] * s2, hw = LT[mi][4];
+        V(cx - rx * hw, LT[mi][1], cz - rz * hw); V(cx + rx * hw, LT[mi][1], cz + rz * hw);
+        V(cx + rx * hw, LT[mi][2], cz + rz * hw); V(cx - rx * hw, LT[mi][2], cz - rz * hw);
+    }
+}
+static void tree(float x, float z, float hgt, u16 c, int ft, int two) {   // ствол-плашка лицом к камере и крона
+    glColor(fogc(RGB(12, 8, 4), ft));
+    V(x - cRx * 0.3f, 0, z - cRz * 0.3f); V(x + cRx * 0.3f, 0, z + cRz * 0.3f);
+    V(x + cRx * 0.3f, 2.0f, z + cRz * 0.3f); V(x - cRx * 0.3f, 2.0f, z - cRz * 0.3f);
+    cone(x, z, 1.6f, hgt + 1.5f, 2.3f, fogc(c, ft));
+    if (two) cone(x, z, hgt * 0.5f + 1.5f, hgt + 3.4f, 1.5f, fogc(RGB(br2(R5(c)), br2(G5(c)), br2(B5(c))), ft));   // ближние ёлки двухъярусные
 }
 static unsigned hsh(unsigned i) {
     i *= 2654435761u; i ^= i >> 15; i *= 2246822519u; i ^= i >> 13;
@@ -827,27 +849,49 @@ static void drawObst(int n) {
     }
 }
 
-// экранные (2D) четырёхугольники поверх 3D — для неба, гор и HUD
+// Экранные (2D) слои HUD поверх 3D. Какое направление глубины у ортогональной проекции, мы не знаем наверняка,
+// поэтому каждый слой рисуется дважды: с глубиной z1 и с противоположной -z1. В любом из двух вариантов одна копия
+// оказывается ближе всего и лежит поверх мира, а порядок слоёв между собой сохраняется (меньшее z = ближе).
+static inline float zmap(float L, int pass) { float z1 = 0.5f - 0.5f * L; return pass ? -z1 : z1; }
 static void sq(float x, float y, float w, float h, float z, u16 c0, u16 c1) {
     const float k = 1.0f / 32.0f;
-    glColor(c0); glVertex3f(x * k, y * k, z);
-    glColor(c0); glVertex3f((x + w) * k, y * k, z);
-    glColor(c1); glVertex3f((x + w) * k, (y + h) * k, z);
-    glColor(c1); glVertex3f(x * k, (y + h) * k, z);
+    for (int p = 0; p < 2; p++) {
+        float zz = zmap(z, p);
+        glColor(c0); glVertex3f(x * k, y * k, zz);
+        glColor(c0); glVertex3f((x + w) * k, y * k, zz);
+        glColor(c1); glVertex3f((x + w) * k, (y + h) * k, zz);
+        glColor(c1); glVertex3f(x * k, (y + h) * k, zz);
+    }
 }
+// Небо и горы: четырёхугольники в перспективе на большой глубине d (в единицах 1/40 мира): мир всегда ближе.
+static inline void skyv(float sx, float sy, float d) {
+    glVertex3v16((v16)((sx - 128.0f) / 128.0f * d * 0.89935f * 4096.0f), (v16)((96.0f - sy) / 96.0f * d * 0.67451f * 4096.0f), (v16)(-d * 4096.0f));
+}
+static void skyq(float x, float y, float w, float h, float d, u16 c0, u16 c1) {
+    glColor(c0); skyv(x, y, d); glColor(c0); skyv(x + w, y, d); glColor(c1); skyv(x + w, y + h, d); glColor(c1); skyv(x, y + h, d);
+}
+static float gtz = -0.5f;   // глубина текста: тень чуть дальше, чем буквы
 static void gtext(const char *s, int x, int y, int sc, u16 col) {
     for (int i = 0; s[i]; i++) {
         const u8 *r = glyphRows(s[i]);
         if (!r) continue;
-        for (int j = 0; j < 5; j++)
-            for (int k = 0; k < 3; k++)
-                if (r[j] & (4 >> k)) sq((float)(x + i * 4 * sc + k * sc), (float)(y + j * sc), (float)sc, (float)sc, -0.5f, col, col);
+        for (int j = 0; j < 5; j++) {
+            int k = 0;
+            while (k < 3) {   // соседние пиксели строки склеиваем в один прямоугольник
+                if (!(r[j] & (4 >> k))) { k++; continue; }
+                int k2 = k;
+                while (k2 + 1 < 3 && (r[j] & (4 >> (k2 + 1)))) k2++;
+                sq((float)(x + i * 4 * sc + k * sc), (float)(y + j * sc), (float)((k2 - k + 1) * sc), (float)sc, gtz, col, col);
+                k = k2 + 1;
+            }
+        }
     }
 }
 static void gtextc(const char *s, int cx, int y, int sc, u16 col) {
     int x = cx - (tlen(s) * 4 * sc - sc) / 2;
-    gtext(s, x + sc / 2 + 1, y + sc / 2 + 1, sc, RGB(0, 0, 0));
-    gtext(s, x, y, sc, col);
+    int sh = sc >= 5 ? 3 : 1;   // тень: у мелких надписей 1 пиксель, у крупных 3
+    gtz = -0.49f; gtext(s, x + sh, y + sh, sc, RGB(0, 0, 0));
+    gtz = -0.5f; gtext(s, x, y, sc, col);
 }
 static void fmtTime(char *buf, int frames) {
     int s = frames / 60;
@@ -857,7 +901,10 @@ static void fmtTime(char *buf, int frames) {
 static void tri(float ax, float ay, float bx, float by, float cx, float cy, float z, u16 c) {
     const float k = 1.0f / 32.0f;
     glColor(c);
-    glVertex3f(ax * k, ay * k, z); glVertex3f(bx * k, by * k, z); glVertex3f(cx * k, cy * k, z); glVertex3f(cx * k, cy * k, z);
+    for (int p = 0; p < 2; p++) {
+        float zz = zmap(z, p);
+        glVertex3f(ax * k, ay * k, zz); glVertex3f(bx * k, by * k, zz); glVertex3f(cx * k, cy * k, zz); glVertex3f(cx * k, cy * k, zz);
+    }
 }
 static void fdisc(float cx, float cy, float r, float z, u16 c) {
     for (int i = 0; i < 12; i++) {
@@ -879,7 +926,8 @@ static void drawGun(void) {      // револьвер в руке (ваша м�
         }
         int sh = GUNM.s[i];
         glColor(GUNM.k[i] ? RGB15(17 * sh / 100, 10 * sh / 100, 4 * sh / 100) : RGB15(14 * sh / 100, 15 * sh / 100, 19 * sh / 100));
-        for (int j = 0; j < 4; j++) glVertex3f(X[j > 2 ? 2 : j] / 32.0f, Y[j > 2 ? 2 : j] / 32.0f, Zv[j > 2 ? 2 : j]);
+        for (int p = 0; p < 2; p++)
+            for (int j = 0; j < 4; j++) glVertex3f(X[j > 2 ? 2 : j] / 32.0f, Y[j > 2 ? 2 : j] / 32.0f, zmap(Zv[j > 2 ? 2 : j], p));
     }
 }
 static void drawDone(void) {
@@ -921,6 +969,7 @@ static int br2(int v) { v += 2; return v > 31 ? 31 : v; }
 
 static void render3D(void) {
     const Theme *th = &TH[thIdx];
+    fgR = R5(th->skyHor); fgG = G5(th->skyHor); fgB = B5(th->skyHor);
 
     // камера
     if (state == ST_MENU) {
@@ -953,35 +1002,49 @@ static void render3D(void) {
 
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
 
-    // небо и горы (экранные слои, самые дальние)
+    // небо и горы: перспектива, глубина больше, чем у любого предмета мира (d=7, 5 и 3.5 единиц)
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glOrtho(0, 8, 6, 0, -1, 1);
+    gluPerspective(68, 256.0 / 192.0, 0.02, 8.0);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     glBegin(GL_QUADS);
-    sq(0, 0, 256, 76, 0.999f, th->skyTop, th->skyHor);
+    skyq(0, 0, 256, 76, 7.0f, th->skyTop, th->skyHor);
+    skyq(0, 76, 256, 70, 7.0f, th->skyHor, th->skyHor);   // дымка до самого низа: за дальней точкой трассы нет чёрного
     int off = (int)(camH * 90.0f);
-    for (int m = -1; m < 8; m++) {
+    if (thIdx == 2) {   // звёзды ночью
+        for (int q = 0; q < 30; q++) {
+            unsigned hh = hsh((unsigned)(q * 7 + 1));
+            float sx = (float)(((int)(hh & 255) + 256 - ((int)(camH * 20.0f) & 255)) & 255), sy = (float)((hh >> 8) % 60);
+            skyq(sx, sy, 1.5f, 1.5f, 6.6f, RGB(31, 31, 31), RGB(31, 31, 31));
+        }
+    }
+    u16 farM = fogc(th->mount, 16);
+    for (int m = -1; m < 7; m++) {   // дальний хребет: светлее и выше, лежит в дымке
+        float bx = (float)(((m * 58 - off / 2 + 20) % 372 + 372) % 372) - 70.0f;
+        float hgt = 30.0f + (float)((m * 5 + 1) % 4) * 6.0f;
+        glColor(farM);
+        skyv(bx, 92.0f, 6.2f); skyv(bx + 80, 92.0f, 6.2f); skyv(bx + 40, 92.0f - hgt, 6.2f); skyv(bx + 40, 92.0f - hgt, 6.2f);
+    }
+    {   // солнце/луна
+        static const u16 sunC[3] = {RGB(31, 30, 14), RGB(31, 16, 6), RGB(26, 28, 31)};
+        static const float sunY[3] = {12, 34, 10};
+        float sxp = (float)((((300 - off) % 368) + 368) % 368) - 56.0f;
+        skyq(sxp, sunY[thIdx], 18, 18, 5.8f, sunC[thIdx], sunC[thIdx]);
+    }
+    for (int m = -1; m < 8; m++) {   // ближние горы стоят на линии горизонта
         float bx = (float)(((m * 46 - off) % 368 + 368) % 368) - 56.0f;
         float hgt = 20.0f + (float)((m * 7 + 3) % 5) * 5.0f;
         glColor(th->mount);
-        glVertex3f(bx / 32.0f, 76.0f / 32.0f, 0.998f);
-        glVertex3f((bx + 60) / 32.0f, 76.0f / 32.0f, 0.998f);
-        glVertex3f((bx + 30) / 32.0f, (76.0f - hgt) / 32.0f, 0.998f);
-        glVertex3f((bx + 30) / 32.0f, (76.0f - hgt) / 32.0f, 0.998f);
+        skyv(bx, 92.0f, 5.0f); skyv(bx + 60, 92.0f, 5.0f); skyv(bx + 30, 92.0f - hgt - 12.0f, 5.0f); skyv(bx + 30, 92.0f - hgt - 12.0f, 5.0f);
     }
-    {   // солнце/луна и облака
-        static const u16 sunC[3] = {RGB(31, 30, 14), RGB(31, 16, 6), RGB(26, 28, 31)};
+    {   // облака
         static const u16 clC[3] = {RGB(31, 31, 31), RGB(31, 24, 21), RGB(6, 7, 13)};
-        static const float sunY[3] = {12, 34, 10};
-        float sxp = (float)((((300 - off) % 368) + 368) % 368) - 56.0f;
-        sq(sxp, sunY[thIdx], 18, 18, 0.9988f, sunC[thIdx], sunC[thIdx]);
         for (int c = 0; c < 4; c++) {
             float cxp = (float)((((c * 97 + 20) - (int)(camH * 40.0f)) % 336 + 336) % 336) - 40.0f;
             float cyp = 10.0f + (float)((c * 13) % 5) * 7.0f;
-            sq(cxp, cyp, 34, 5, 0.9984f, clC[thIdx], clC[thIdx]);
-            sq(cxp + 6, cyp - 3, 20, 4, 0.9984f, clC[thIdx], clC[thIdx]);
+            skyq(cxp, cyp, 34, 5, 4.0f, clC[thIdx], clC[thIdx]);
+            skyq(cxp + 6, cyp - 3, 20, 4, 4.0f, clC[thIdx], clC[thIdx]);
         }
     }
     glEnd();
@@ -992,23 +1055,35 @@ static void render3D(void) {
     gluPerspective(68, 256.0 / 192.0, 0.02, 8.0);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+    {   // камера: строки матрицы R, U, -F (в 20.12), колонки подряд
+        m4x4 cm;
+        cm.m[0] = (int)(cRx * 4096.0f);  cm.m[1] = (int)(cUx * 4096.0f);  cm.m[2] = (int)(-cFx * 4096.0f);  cm.m[3] = 0;
+        cm.m[4] = 0;                     cm.m[5] = (int)(cUy * 4096.0f);  cm.m[6] = (int)(-cFy * 4096.0f);  cm.m[7] = 0;
+        cm.m[8] = (int)(cRz * 4096.0f);  cm.m[9] = (int)(cUz * 4096.0f);  cm.m[10] = (int)(-cFz * 4096.0f); cm.m[11] = 0;
+        cm.m[12] = 0; cm.m[13] = 0; cm.m[14] = 0; cm.m[15] = 4096;
+        glMultMatrix4x4(&cm);
+    }
     glBegin(GL_QUADS);
 
     int i0 = ci;
-    for (int k = -6; k < 24; k++) {
+    for (int k = -3; k < 13; k++) {
         int i = (i0 + k + MN * 2) % MN, j = (i + 1) % MN;
         int st = (i >> 1) & 1;
-        u16 rd = i == 0 ? RGB(31, 31, 31) : th->road[st];
-        band(i, j, HWD + 1.6f, WALL, th->grass[st]);
-        band(i, j, -WALL, -HWD - 1.6f, th->grass[st]);
-        band(i, j, -HWD - 1.6f, -HWD, st ? RGB(31, 31, 31) : RGB(28, 4, 4));
-        band(i, j, HWD, HWD + 1.6f, st ? RGB(31, 31, 31) : RGB(28, 4, 4));
-        band(i, j, -HWD, -HWD + 0.4f, RGB(30, 30, 30));
-        band(i, j, HWD - 0.4f, HWD, RGB(30, 30, 30));
-        band(i, j, -HWD + 0.4f, -0.25f, rd);
-        band(i, j, 0.25f, HWD - 0.4f, rd);
-        band(i, j, -0.25f, 0.25f, (i == 0 || (i & 3) < 2) ? RGB(30, 30, 30) : rd);
-        u16 rl = ((i >> 2) & 1) ? RGB(26, 4, 4) : RGB(30, 30, 30);
+        int ft = k < 3 ? 0 : (k - 2) * 27 / 10;   // дымка нарастает с расстоянием
+        if (ft > 27) ft = 27;
+        u16 rd = fogc(i == 0 ? RGB(31, 31, 31) : th->road[st], ft), gr = fogc(th->grass[st], ft);
+        u16 cb = fogc(st ? RGB(31, 31, 31) : RGB(28, 4, 4), ft);
+        band(i, j, HWD + 1.6f, WALL, gr);
+        band(i, j, -WALL, -HWD - 1.6f, gr);
+        u16 go = fogc(th->grass[1], ft);   // дальняя трава за ограждением, чтобы за обочиной не было пустоты
+        band(i, j, WALL, WALL + 70.0f, go);
+        band(i, j, -WALL - 70.0f, -WALL, go);
+        band(i, j, -HWD - 1.6f, -HWD, cb);
+        band(i, j, HWD, HWD + 1.6f, cb);
+        band(i, j, -HWD, -0.25f, rd);
+        band(i, j, 0.25f, HWD, rd);
+        band(i, j, -0.25f, 0.25f, (i == 0 || (i & 3) < 2) ? fogc(RGB(30, 30, 30), ft) : rd);
+        u16 rl = fogc(((i >> 2) & 1) ? RGB(26, 4, 4) : RGB(30, 30, 30), ft);
         rail(i, j, WALL, 1.1f, rl);
         rail(i, j, -WALL, 1.1f, rl);
         for (int n = 0; n < 10; n++) if (obI[n] == i) drawObst(n);
@@ -1019,21 +1094,21 @@ static void render3D(void) {
             if ((i & 1) == 0 && (h & 7) < 3) {
                 float o = HWD + 16 + (h >> 4 & 15), w = 4 + (h >> 8 & 7), hg = 6 + (h >> 12 & 15);
                 u16 c = th->bld[(h >> 16) & 3];
-                box(PX[i] + NX[i] * s * o, 0, PZ[i] + NZ[i] * s * o, TX[i], TZ[i], w, hg, w, R5(c), G5(c), B5(c));
+                boxF(PX[i] + NX[i] * s * o, 0, PZ[i] + NZ[i] * s * o, TX[i], TZ[i], w, hg, w, R5(c), G5(c), B5(c), ft);
             } else if ((h & 7) < 6) {
                 float o = HWD + 9 + (h >> 4 & 7);
-                tree(PX[i] + NX[i] * s * o, PZ[i] + NZ[i] * s * o, 7 + (h >> 8 & 3), th->tree[(h >> 12) & 1]);
+                tree(PX[i] + NX[i] * s * o, PZ[i] + NZ[i] * s * o, 7 + (h >> 8 & 3), th->tree[(h >> 12) & 1], ft, k < 7);
             }
-            if (((h >> 20) & 3) == 0) {   // кусты у ограждения
+            if (((h >> 20) & 7) == 0) {   // кусты у ограждения
                 float o = WALL + 2.2f + (float)((h >> 22) & 3);
                 u16 bc = th->tree[1];
-                box(PX[i] + NX[i] * s * o, 0, PZ[i] + NZ[i] * s * o, TX[i], TZ[i], 0.9f, 0.9f, 1.2f,
-                    br2(R5(bc)), br2(G5(bc)), br2(B5(bc)));
+                boxF(PX[i] + NX[i] * s * o, 0, PZ[i] + NZ[i] * s * o, TX[i], TZ[i], 0.9f, 0.9f, 1.2f,
+                    br2(R5(bc)), br2(G5(bc)), br2(B5(bc)), ft);
             }
-            if (i % 6 == 0) {   // фонарь
+            if (i % 8 == 0) {   // фонарь
                 float o = WALL + 1.2f;
                 float lx = PX[i] + NX[i] * s * o, lz = PZ[i] + NZ[i] * s * o;
-                box(lx, 0, lz, TX[i], TZ[i], 0.15f, 6.0f, 0.15f, 8, 8, 9);
+                boxF(lx, 0, lz, TX[i], TZ[i], 0.15f, 6.0f, 0.15f, 8, 8, 9, ft);
                 float hx = lx - NX[i] * s * 0.9f, hz = lz - NZ[i] * s * 0.9f;   // плафон над дорогой, прикреплён к столбу
                 box(hx, 6.0f, hz, TX[i], TZ[i], 1.0f, 0.3f, 0.3f, R5(th->lamp), G5(th->lamp), B5(th->lamp));
                 int dim = (th == &TH[2]) ? 30 : (th == &TH[1]) ? 16 : 0;
@@ -1058,9 +1133,9 @@ static void render3D(void) {
             }
         }
         if (i == 0) {           // стартовая арка
-            box(PX[0] + NX[0] * (-HWD - 2.5f), 0, PZ[0] + NZ[0] * (-HWD - 2.5f), TX[0], TZ[0], 0.45f, 7, 0.45f, 29, 29, 29);
-            box(PX[0] + NX[0] * (HWD + 2.5f), 0, PZ[0] + NZ[0] * (HWD + 2.5f), TX[0], TZ[0], 0.45f, 7, 0.45f, 29, 29, 29);
-            box(PX[0], 5.8f, PZ[0], TX[0], TZ[0], HWD + 2.9f, 1.4f, 0.45f, 26, 3, 3);
+            box(PX[0] + NX[0] * (-HWD - 2.5f), 0, PZ[0] + NZ[0] * (-HWD - 2.5f), TX[0], TZ[0], 0.45f, 9, 0.45f, 29, 29, 29);
+            box(PX[0] + NX[0] * (HWD + 2.5f), 0, PZ[0] + NZ[0] * (HWD + 2.5f), TX[0], TZ[0], 0.45f, 9, 0.45f, 29, 29, 29);
+            box(PX[0], 8.2f, PZ[0], TX[0], TZ[0], HWD + 2.9f, 0.9f, 0.4f, 26, 3, 3);   // выше и тоньше, чтобы не закрывала обзор на старте
         }
     }
 
@@ -1073,12 +1148,14 @@ static void render3D(void) {
         if (ds > -15 && ds < 95) {
             float wx, wz, wtx, wtz;
             carWorld(&cars[n], &wx, &wz, &wtx, &wtz);
-            drawModel(&CARM[(carIdx + 1 + n) % 3], wx, wz, wtx, wtz, cars[n].r, cars[n].g, cars[n].b);
+            if (ds < 22) { carDeco(wx, wz, wtx, wtz, (carIdx + 1 + n) % 3); drawModel(&CARM[(carIdx + 1 + n) % 3], wx, wz, wtx, wtz, cars[n].r, cars[n].g, cars[n].b); }
+            else box(wx, 0, wz, wtx, wtz, 1.0f, 1.0f, 2.1f, cars[n].r, cars[n].g, cars[n].b);   // далеко: простая коробка
         }
     }
     // игрок
+    if (!inCar || state == ST_MENU) carDeco(carX, carZ, sinf(hd), cosf(hd), carIdx);
     if (!inCar || state == ST_MENU) drawModel(&CARM[carIdx], carX, carZ, sinf(hd), cosf(hd), PAINT[carIdx][0], hit ? 8 : PAINT[carIdx][1], hit ? 0 : PAINT[carIdx][2]);
-    for (int i = 0; i < 96; i++) if (fxs[i].l > 0) {   // частицы-плашки лицом к камере
+    for (int i = 0; i < 64; i++) if (fxs[i].l > 0) {   // частицы-плашки лицом к камере
         const Fx *f = &fxs[i];
         float k = 1.0f - (float)f->l / f->L, sz = f->s * (1.0f + k * f->gr) * 0.5f, dim = 1.0f - 0.6f * k;
         glColor(RGB15((int)(f->r * dim), (int)(f->g * dim), (int)(f->b * dim)));
@@ -1092,16 +1169,17 @@ static void render3D(void) {
     // HUD поверх 3D
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    glOrtho(0, 8, 6, 0, -1, 1);
+    glOrtho(0, 8, 6, 0, 1, -1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     glBegin(GL_QUADS);
     char buf[24];
     u16 white = RGB(31, 31, 31), gold = RGB(31, 26, 4);
     if (state == ST_MENU) {
-        gtextc("RACER DS", 128, 40, 8, gold);
-        gtextc("3D RACING", 128, 90, 3, white);
+        gtextc("RACER DS", 128, 34, 6, gold);
+        gtextc("3D RACING", 128, 74, 3, white);
     } else {
+        sq(0, 0, 256, 18, 0.2f, RGB(1, 2, 5), RGB(4, 6, 12)); sq(0, 18, 256, 1, 0.2f, RGB(12, 16, 26), RGB(12, 16, 26));   // шапка HUD
         snprintf(buf, sizeof buf, "LAP %d/3", laps + 1 > 3 ? 3 : laps + 1);
         gtext(buf, 6, 6, 2, white);
         fmtTime(buf, raceT);
@@ -1177,6 +1255,7 @@ static void drawMenu(void) {
         rect(botBuf, x - (r - 2), 174, 2 * (r - 2) + 1, r - 2, TH[i].grass[0]);
     }
     textc(botBuf, "TAP OR D-PAD + A", 128, 186, 1, RGB(20, 21, 26));
+    textc(botBuf, "BUILD 6", 228, 186, 1, RGB(12, 13, 18));   // метка сборки: видно, какая версия запущена
 }
 
 // руль: спрайт из картинки, поворот вокруг центра (обратное отображение, фиксированная точка 8.8)
@@ -1316,6 +1395,9 @@ static void drawCockpit(void) {
     }
 }
 
+static volatile int vbl = 0;
+static void onVbl(void) { vbl++; }
+
 int main(void) {
     lcdMainOnTop();
     soundEnable();
@@ -1324,6 +1406,7 @@ int main(void) {
     glInit();
     glClearPolyID(63);
     glClearDepth(GL_MAX_DEPTH);
+    glEnable(GL_ANTIALIAS);   // сглаживание краёв полигонов
     glViewport(0, 0, 255, 191);
 
     videoSetModeSub(MODE_5_2D);
@@ -1335,9 +1418,14 @@ int main(void) {
     applyTheme();
     resetCar();
 
+    irqSet(IRQ_VBLANK, onVbl);
+    irqEnable(IRQ_VBLANK);
+    int lastV = vbl;
     while (1) {
-        update();
-        musicTick();
+        int steps = vbl - lastV; lastV = vbl;   // если кадр не уложился в 1/60 с, шаги игры догоняют время
+        if (steps < 1) steps = 1;
+        if (steps > 3) steps = 3;
+        for (int q = 0; q < steps; q++) { update(); musicTick(); }
         if (state == ST_MENU) drawMenu(); else drawCockpit();
         render3D();
         glFlush(0);
