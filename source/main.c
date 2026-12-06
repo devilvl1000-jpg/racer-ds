@@ -127,7 +127,7 @@ static float curveAt(float z) {
 }
 static float PX[MN], PZ[MN], NX[MN], NZ[MN], TX[MN], TZ[MN];
 static float obX[10], obZ[10]; static int obI[10];
-static float rcX[7], rcZ[7]; static int rcI[7], rcT[7], rcK[7];   // ремонтные ящики
+static float rcX[3], rcZ[3]; static int rcI[3], rcT[3];   // ремонтные ящики
 static int mapX[MN], mapY[MN];
 #define MAP_X 202
 #define MAP_Y 6
@@ -175,9 +175,9 @@ static void buildTrack(void) {
         int i = 24 + n * 27;
         obI[n] = i; obX[n] = PX[i] + NX[i] * LS[n]; obZ[n] = PZ[i] + NZ[i] * LS[n];
     }
-    static const int RI[7] = {50, 140, 230, 38, 118, 196, 274}, RK[7] = {0, 0, 0, 1, 1, 1, 1};
-    static const float RL[7] = {-3, 3, 0, 3, -3, 3, -3};
-    for (int n = 0; n < 7; n++) { rcK[n] = RK[n]; rcI[n] = RI[n]; rcX[n] = PX[RI[n]] + NX[RI[n]] * RL[n]; rcZ[n] = PZ[RI[n]] + NZ[RI[n]] * RL[n]; }
+    static const int RI[3] = {50, 140, 230};
+    static const float RL[3] = {-3, 3, 0};
+    for (int n = 0; n < 3; n++) { rcI[n] = RI[n]; rcX[n] = PX[RI[n]] + NX[RI[n]] * RL[n]; rcZ[n] = PZ[RI[n]] + NZ[RI[n]] * RL[n]; }
 }
 static void at(float s, float *x, float *z, float *tx, float *tz) {
     while (s >= TOTAL) s -= TOTAL;
@@ -209,7 +209,7 @@ static const Theme TH[3] = {
 };
 
 // ================= машины и состояние =================
-typedef struct { float p, z, x, speed; int r, g, b; int stun; int hpc, out, dy; float bx, mult; } Car;
+typedef struct { float p, z, x, speed; int r, g, b; int stun; float bx; } Car;
 static Car cars[3] = {
     {0, 0, -0.5f, 70, 28, 4, 4, 0},
     {0, 0,  0.5f, 82, 4, 10, 28, 0},
@@ -224,28 +224,13 @@ static int ci = 0;
 static int gear = 0, clutch = 0, laps = 0, hit = 0, steerIn = 0, braking = 0;
 
 static int nitSw = 0, nitLock = 0;   // тумблер нитро и блокировка (кадры)
-static int carIdx = 0, trkIdx = 0, nit = 0, nitBtn = 0, gb = 0, gbT = 0, hasGun = 0, ammo = 6, tgt = 0;
+static int carIdx = 0, trkIdx = 0, nit = 0, nitBtn = 0;
 static int cd = 0, flash = 0, msgT = 0, newRec = 0, prevBest = 0, muted = 0, recT[12];   // рекорды: трасса*3 + сложность
-typedef struct { float x, y, z, vx, vy, vz, s, gr; int l, L; u8 r, g, b; float gv; } Fx;
-static Fx fxs[64];   // частицы: дым и огонь
-static Fx *fxSpawn(float x, float y, float z, int r, int g, int b, float s, int life, float vx, float vy, float vz, float gr) {
-    static Fx dummy;
-    for (int i = 0; i < 64; i++) if (fxs[i].l <= 0) {
-        fxs[i] = (Fx){x, y, z, vx, vy, vz, s, gr, life, life, (u8)r, (u8)g, (u8)b, 0};
-        return &fxs[i];
-    }
-    return &dummy;
-}
-static void fxStep(void) {
-    for (int i = 0; i < 64; i++) if (fxs[i].l > 0) { fxs[i].l--; fxs[i].vy -= fxs[i].gv; fxs[i].x += fxs[i].vx; fxs[i].y += fxs[i].vy; fxs[i].z += fxs[i].vz; }
-}
-static int fwN = 0;   // счётчик салюта
-static int inCar = 0;   // вид из салона (кнопка A)
-static int diff = 1, wrecked = 0, dmgF = 0, shield = 0;
+static int diff = 1, wrecked = 0, dmgF = 0;
 static float hp = 100;
 static const float DIFV[3] = {0.85f, 1.0f, 1.18f}, DIFD[3] = {0.6f, 1.0f, 1.5f};
 static const char *DIFN[3] = {"EASY", "NORMAL", "HARD"};
-static float nitro = 100, gunK = 0;
+static float nitro = 100;
 static const char *msg = "";
 static const int PAINT[3][3] = {{31, 24, 0}, {31, 15, 0}, {30, 30, 30}};
 static const char *CN[3] = {"CAMARO", "CHARGER", "TESTAROSSA"};
@@ -321,15 +306,13 @@ static void resetCar(void) {
     }
     cars[0].speed = 70 * DIFV[diff]; cars[1].speed = 82 * DIFV[diff]; cars[2].speed = 64 * DIFV[diff];
     hp = 100; dmgF = 0; wrecked = 0;
-    hasGun = 0; gb = 0; ammo = 6; tgt = 0; nitro = 100; nit = 0; nitSw = 0; nitLock = 0; gunK = 0;
+    nitro = 100; nit = 0; nitSw = 0; nitLock = 0;
     for (int i = 0; i < 3; i++) {
-        cars[i].stun = 0; cars[i].hpc = 100; cars[i].out = 0; cars[i].dy = 0; cars[i].mult = 1;
+        cars[i].stun = 0;
         if (cars[i].bx == 0) cars[i].bx = cars[i].x;
         cars[i].x = cars[i].bx;
     }
-    for (int i = 0; i < 7; i++) rcT[i] = 0;
-    for (int i = 0; i < 64; i++) fxs[i].l = 0;
-    shield = 0;
+    for (int i = 0; i < 3; i++) rcT[i] = 0;
 }
 static void applyTheme(void) {
     glClearColor(R5(TH[thIdx].clear), G5(TH[thIdx].clear), B5(TH[thIdx].clear), 31);
@@ -351,69 +334,20 @@ static int place(void) {
 }
 
 
-// ================= звук и музыка (PSG-каналы DS) =================
-static int sfxCh = -1, sfxT = 0, chB = -1, chA = -1, chL = -1, chK = -1, kT = 0, leadT = 0, mStep = 0;
-static float mAcc = 0;
+// ================= звук (простые эффекты PSG-канала DS) =================
+static int sfxCh = -1, sfxT = 0;
 static void sfx(int kind, int freq, int frames) {
     if (muted) return;
     if (sfxCh >= 0) soundKill(sfxCh);
     sfxCh = kind ? soundPlayNoise((u16)freq, 110, 64) : soundPlayPSG(DutyCycle_50, (u16)freq, 100, 64);
     sfxT = frames;
 }
-static void voice(int *ch, DutyCycle d, int note, int vol) {
-    if (*ch >= 0) soundKill(*ch);
-    *ch = -1;
-    if (note > 0 && !muted) *ch = soundPlayPSG(d, (u16)(440.0f * exp2f((note - 69) / 12.0f)), vol, 64);
-}
-static void setMute(void) {
-    muted = !muted;
-    if (muted) { voice(&chB, DutyCycle_25, 0, 0); voice(&chA, DutyCycle_50, 0, 0); voice(&chL, DutyCycle_25, 0, 0);
-                 if (chK >= 0) { soundKill(chK); chK = -1; } if (sfxCh >= 0) { soundKill(sfxCh); sfxCh = -1; } }
-}
-static int rad = 0;   // радио: 0 SYNTH, 1 TURBO, 2 CHILL, 3 выкл
-static float stepF = 6.52f;
-static void radSet(int i) {
-    rad = (i + 4) % 4; mStep = 0; mAcc = 0;
-    static const float BPMS[3] = {138, 156, 100};
-    if (rad < 3) stepF = 900.0f / BPMS[rad];
-    voice(&chB, DutyCycle_25, 0, 0); voice(&chA, DutyCycle_50, 0, 0); voice(&chL, DutyCycle_25, 0, 0);
-}
-static void musicTick(void) {     // три песни: SYNTH 138, TURBO 156, CHILL 100 ударов в минуту
-    static const u8 CHD[3][4][3] = {
-        {{57, 60, 64}, {53, 57, 60}, {48, 52, 55}, {55, 59, 62}},
-        {{52, 55, 59}, {48, 52, 55}, {45, 48, 52}, {47, 51, 54}},
-        {{60, 64, 67}, {57, 60, 64}, {53, 57, 60}, {55, 59, 62}}};
-    static const u8 LDM[3][4][16] = {
-        {{81,0,0,81,0,84,0,81,0,79,0,0,76,0,0,0}, {77,0,0,77,0,81,0,77,0,76,0,0,72,0,0,0},
-         {79,0,0,79,0,84,0,79,0,76,0,0,72,0,0,0}, {74,0,0,74,0,79,0,74,0,71,0,0,67,0,0,0}},
-        {{76,0,79,0,83,0,79,0,76,0,0,74,0,0,0,0}, {72,0,76,0,79,0,76,0,72,0,0,71,0,0,0,0},
-         {69,0,72,0,76,0,72,0,69,0,0,67,0,0,0,0}, {71,0,74,0,78,0,74,0,71,0,0,69,0,0,0,0}},
-        {{72,0,0,0,76,0,0,0,79,0,0,0,76,0,0,0}, {69,0,0,0,72,0,0,0,76,0,0,0,72,0,0,0},
-         {65,0,0,0,69,0,0,0,72,0,0,0,69,0,0,0}, {67,0,0,0,71,0,0,0,74,0,0,0,71,0,0,0}}};
-    if (kT > 0 && --kT == 0 && chK >= 0) { soundKill(chK); chK = -1; }
-    if (sfxT > 0 && --sfxT == 0 && sfxCh >= 0) { soundKill(sfxCh); sfxCh = -1; }
-    if (muted || rad == 3) return;
-    mAcc += 1.0f;
-    if (mAcc < stepF) return;
-    mAcc -= stepF;
-    int s = mStep++ & 63, st = s & 15, bar = s >> 4;
-    const u8 *c = CHD[rad][bar];
-    voice(&chB, DutyCycle_25, (st & 1) ? 0 : c[0] - 24 + (st % 8 == 6 ? 12 : 0), 55);
-    voice(&chA, DutyCycle_50, c[st % 3] + 12, 14);
-    int l = LDM[rad][bar][st];
-    if (l) { voice(&chL, rad == 2 ? DutyCycle_50 : DutyCycle_25, l, 34); leadT = 3; }
-    else if (leadT > 0 && --leadT == 0) voice(&chL, DutyCycle_25, 0, 0);
-    int kind = (st % 4 == 0) ? 1 : ((st == 4 || st == 12) ? 2 : ((st & 1) ? 0 : 3));
-    if (kind) {
-        if (chK >= 0) soundKill(chK);
-        chK = soundPlayNoise(kind == 1 ? 1800 : (kind == 2 ? 9000 : 16000), kind == 3 ? 35 : 90, 64);
-        kT = kind == 1 ? 4 : (kind == 2 ? 5 : 1);
-    }
-}
+static void sfxTick(void) { if (sfxT > 0 && --sfxT == 0 && sfxCh >= 0) { soundKill(sfxCh); sfxCh = -1; } }
+static void setMute(void) { muted = !muted; if (muted && sfxCh >= 0) { soundKill(sfxCh); sfxCh = -1; } }
 
 // ================= здоровье машины =================
 static void hurt(float v, float k) {
-    if (state != ST_RACE || shield > 0) return;
+    if (state != ST_RACE) return;
     float d = v * 0.55f * k * DIFD[diff];
     if (d > 35) d = 35;
     if (d < 0.5f) return;
@@ -424,51 +358,14 @@ static void hurt(float v, float k) {
     }
 }
 
-// ================= револьвер, бардачок, нитро =================
-static void boom(float x, float z) {   // взрыв подбитой машины
-    fxSpawn(x, 1.2f, z, 31, 31, 31, 5.0f, 6, 0, 0, 0, 0.6f);
-    for (int i = 0; i < 12; i++) {
-        float a = (rand() % 628) / 100.0f, r = (rand() % 25) * 0.01f;
-        static const u8 FC[3][3] = {{31, 17, 3}, {31, 26, 7}, {27, 6, 2}};
-        fxSpawn(x, 0.8f, z, FC[i % 3][0], FC[i % 3][1], FC[i % 3][2], 1.4f + (rand() % 12) * 0.1f, 26 + rand() % 14, cosf(a) * r, 0.05f + (rand() % 12) * 0.01f, sinf(a) * r, 1.2f);
-    }
-    for (int i = 0; i < 8; i++) {
-        float a = (rand() % 628) / 100.0f, r = (rand() % 15) * 0.01f;
-        fxSpawn(x, 1.5f, z, 5, 5, 6, 1.6f + (rand() % 14) * 0.1f, 50 + rand() % 30, cosf(a) * r, 0.08f + (rand() % 8) * 0.01f, sinf(a) * r, 1.6f);
-    }
-    sfx(1, 1500, 30);
-    float dx = carX - x, dz = carZ - z;
-    if (dx * dx + dz * dz < 49) hurt(14, 1.0f);
-}
-static void fire(void) {
-    if (cd || !hasGun) return;
-    if (ammo <= 0) { msg = "EMPTY"; msgT = 60; cd = 30; sfx(0, 120, 6); return; }
-    if (cars[tgt].out) { msg = "NO TARGET"; msgT = 60; cd = 20; return; }
-    if (cars[tgt].dy > 0) { msg = "NO TARGET"; msgT = 60; cd = 20; return; }
-    cd = 25; ammo--; flash = 5; gunK = 1.0f; sfx(1, 9000, 8);
-    float wx, wz, a, b;
-    carWorld(&cars[tgt], &wx, &wz, &a, &b);
-    float d = sqrtf((carX - wx) * (carX - wx) + (carZ - wz) * (carZ - wz));
-    if (d > 10) { msg = "TOO FAR"; msgT = 70; }
-    else if (rand() % 100 < 85) { cars[tgt].stun = 240; cars[tgt].hpc -= 40; if (cars[tgt].hpc <= 0) { cars[tgt].dy = 120; msg = "WRECKED!"; } else msg = "HIT!"; msgT = 80; }
-    else { msg = "MISS"; msgT = 60; }
-}
+// ================= нитро =================
 static int uiTap(int x, int y) {
-    if (x >= 106 && x <= 134 && y >= 34 && y <= 58 && state != ST_MENU) { inCar ^= 1; sfx(0, 700, 3); return 1; }
-    if (x >= 2 && x <= 24 && y >= 118 && y <= 178) { radSet(rad + (y < 148 ? 1 : -1)); sfx(0, 500, 3); return 1; }
     if (x >= 151 && x <= 179 && y >= 55 && y <= 87) {   // тумблер нитро: тап переключает
         if (nitSw) { nitSw = 0; sfx(0, 300, 4); }
         else if (!nitLock && nitro > 0) { nitSw = 1; sfx(0, 600, 4); }
         else sfx(0, 120, 4);
         return 1;
     }
-    if (x >= 144 && x <= 186 && y >= 8 && y <= 42) {
-        if (hasGun) { hasGun = 0; ammo = 6; gb = 0; sfx(0, 300, 5); }
-        else if (gb) { hasGun = 1; gbT = 0; sfx(0, 500, 5); }
-        else { gb = 1; gbT = 240; sfx(0, 250, 5); }
-        return 1;
-    }
-    if (hasGun && (x - 225) * (x - 225) + (y - 29) * (y - 29) < 28 * 28) { fire(); return 1; }
     return 0;
 }
 
@@ -504,11 +401,8 @@ static void update(void) {
     }
     if (go) raceT++;
 
-    if (hasGun) { if (go && (down & (KEY_L | KEY_R))) fire(); }   // с револьвером L/R стреляют
-    else {
-        if ((down & KEY_R) && gear < 5) setGear(gear + 1);
-        if ((down & KEY_L) && gear > 0) setGear(gear == 6 ? 0 : gear - 1);
-    }
+    if ((down & KEY_R) && gear < 5) setGear(gear + 1);
+    if ((down & KEY_L) && gear > 0) setGear(gear == 6 ? 0 : gear - 1);
 
     if (clutch > 0) clutch--;
     if (hit > 0) hit--;
@@ -548,33 +442,8 @@ static void update(void) {
     if (cd > 0) cd--;
     if (flash > 0) flash--;
     if (dmgF > 0) dmgF--;
-    fxStep();
-    if (state == ST_DONE && finPlace == 1 && !wrecked && fwN++ % 14 == 0) {   // салют на победе
-        static const u8 FW[6][3] = {{31, 8, 8}, {31, 26, 7}, {8, 28, 31}, {12, 31, 12}, {31, 12, 31}, {31, 31, 31}};
-        int ci = rand() % 6;
-        float bx = carX + sinf(hd) * 30 + (rand() % 44 - 22), bz = carZ + cosf(hd) * 30 + (rand() % 44 - 22), by = 10 + rand() % 14;
-        for (int i = 0; i < 20; i++) {
-            float th = (rand() % 628) / 100.0f, ph = acosf((rand() % 200 - 100) / 100.0f), sp = 0.28f + (rand() % 10) * 0.01f;
-            fxSpawn(bx, by, bz, FW[ci][0], FW[ci][1], FW[ci][2], 0.7f, 55, sinf(ph) * cosf(th) * sp, cosf(ph) * sp, sinf(ph) * sinf(th) * sp, 0)->gv = 0.004f;
-        }
-        sfx(0, 500 + rand() % 800, 4);
-    }
-    if (shield > 0) shield--;
     if (msgT > 0) msgT--;
-    gunK *= 0.88f;
-    if (gbT > 0 && --gbT == 0 && !hasGun) gb = 0;
-    if (hasGun && go) {   // автонаводка на ближайшего соперника
-        float bd = 1e18f;
-        for (int n = 0; n < 3; n++) {
-            if (cars[n].out || cars[n].dy > 0) continue;
-            float wx, wz, a, b;
-            carWorld(&cars[n], &wx, &wz, &a, &b);
-            float d = (carX - wx) * (carX - wx) + (carZ - wz) * (carZ - wz);
-            if (d < bd) { bd = d; tgt = n; }
-        }
-    }
-    if ((down & KEY_A) && state != ST_MENU) inCar ^= 1;       // A: вид из салона
-    int accel = go && (nit || (held & KEY_UP));                // газ: стрелка вверх
+    int accel = go && (nit || (held & (KEY_UP | KEY_A)));      // газ: стрелка вверх или A
     braking = (held & (KEY_DOWN | KEY_B)) != 0;      // тормоз: стрелка вниз (или B)
     steerIn = ((held & KEY_RIGHT) ? 1 : 0) - ((held & KEY_LEFT) ? 1 : 0);
 
@@ -670,35 +539,8 @@ static void update(void) {
 
     // соперники
     for (int n = 0; n < 3; n++) {
-        if (cars[n].out) continue;
-        if (cars[n].dy > 0) {   // подбитая машина дымит, потом взрывается
-            cars[n].dy--; cars[n].speed *= 0.985f;
-            float wx, wz, a, b; carWorld(&cars[n], &wx, &wz, &a, &b);
-            if (cars[n].dy % 2 == 0) fxSpawn(wx, 1.3f, wz, 7, 7, 8, 0.9f, 40, (rand() % 100 - 50) * 0.0008f, 0.05f, (rand() % 100 - 50) * 0.0008f, 2.0f);
-            if (cars[n].dy < 30 && cars[n].dy % 4 == 0) fxSpawn(wx, 1.0f, wz, 31, 18, 3, 0.7f, 18, 0, 0.06f, 0, 1.0f);
-            if (cars[n].dy == 0) { cars[n].out = 1; cars[n].p = -1e9f; boom(wx, wz); continue; }
-        }
-        if (cars[n].stun > 0) cars[n].stun--;
-        if (state == ST_RACE && cars[n].dy == 0) {   // характеры: 0 агрессор, 1 осторожный, 2 спринтер
-            Car *c = &cars[n]; c->mult = 1;
-            if (n == 0) {
-                float dzz = fmodf(c->z - pos + TOTAL * 1.5f, TOTAL) - TOTAL / 2;
-                if (fabsf(dzz) < 30) { float tx = dlat / HWD; tx = tx > 0.85f ? 0.85f : (tx < -0.85f ? -0.85f : tx); c->x += (tx - c->x) * 0.04f; c->mult = 1.06f; }
-            } else if (n == 1) {
-                float tx = c->bx;
-                for (int o = 0; o < 10; o++) {
-                    float d = fmodf(obI[o] * STEP - c->z + TOTAL, TOTAL);
-                    float l = (obX[o] - PX[obI[o]]) * NX[obI[o]] + (obZ[o] - PZ[obI[o]]) * NZ[obI[o]];
-                    if (d < 30 && fabsf(l / HWD - c->x) < 0.4f) tx = l > 0 ? -0.6f : 0.6f;
-                }
-                c->x += (tx - c->x) * 0.05f;
-            } else {
-                float ax, az, atx, atz, bx2, bz2, btx, btz;
-                at(c->z, &ax, &az, &atx, &atz); at(fmodf(c->z + 30, TOTAL), &bx2, &bz2, &btx, &btz);
-                c->mult = fabsf(atx * btz - atz * btx) < 0.12f ? 1.22f : 0.85f;
-            }
-        }
-        if (state != ST_COUNT) { cars[n].p += (cars[n].stun > 0 ? 0.2f : 1.0f) * cars[n].speed * cars[n].mult * 0.0015f; cars[n].z = fmodf(cars[n].p, TOTAL); }
+                if (cars[n].stun > 0) cars[n].stun--;
+        if (state != ST_COUNT) { cars[n].p += (cars[n].stun > 0 ? 0.2f : 1.0f) * cars[n].speed * 0.0015f; cars[n].z = fmodf(cars[n].p, TOTAL); }
         float wx, wz, wtx, wtz;
         carWorld(&cars[n], &wx, &wz, &wtx, &wtz);
         float dx = carX - wx, dz = carZ - wz, d = sqrtf(dx * dx + dz * dz);
@@ -721,19 +563,11 @@ static void update(void) {
             if (!hit) { hit = 30; sfx(1, 3000, 10); hurt(dv < 0 ? -dv : 0, 0.7f); }
         }
     }
-    for (int n = 0; n < 7; n++) {   // ящики: ремонт (белые) и бонусы (жёлтые)
-        if (rcT[n] || (!rcK[n] && hp >= 100)) continue;
+    for (int n = 0; n < 3; n++) {   // ремонтные ящики
+        if (rcT[n] || hp >= 100) continue;
         float dx = carX - rcX[n], dz = carZ - rcZ[n];
         if (dx * dx + dz * dz >= 5.76f) continue;
-        rcT[n] = 1; msgT = 70; sfx(0, 880, 6);
-        if (!rcK[n]) { hp = hp + 30 > 100 ? 100 : hp + 30; msg = "REPAIR +30"; }
-        else {
-            int q = rand() % 4;
-            if (q == 0) { shield = 360; msg = "SHIELD!"; }
-            else if (q == 1) { ammo = 6; msg = "AMMO"; }
-            else if (q == 2) { nitro = 100; nitLock = 0; msg = "NITRO!"; }
-            else { for (int i = 0; i < 3; i++) cars[i].stun = 240; msg = "RIVALS SLOWED"; }
-        }
+        rcT[n] = 1; hp = hp + 30 > 100 ? 100 : hp + 30; msg = "REPAIR +30"; msgT = 70; sfx(0, 880, 6);
     }
     speed = sqrtf(vx * vx + vz * vz) * 3.6f;
 }
@@ -835,7 +669,7 @@ static void drawModel(const Model *m, float x, float z, float fx, float fz, int 
 }
 static void drawCrate(int n) {
     int i = rcI[n];
-    box(rcX[n], 0, rcZ[n], TX[i], TZ[i], 0.6f, 1.0f, 0.6f, 31, rcK[n] ? 24 : 31, rcK[n] ? 2 : 31);
+    box(rcX[n], 0, rcZ[n], TX[i], TZ[i], 0.6f, 1.0f, 0.6f, 31, 31, 31);
     box(rcX[n], 0.4f, rcZ[n], TX[i], TZ[i], 0.62f, 0.2f, 0.34f, 31, 3, 3);
     box(rcX[n], 0.4f, rcZ[n], TX[i], TZ[i], 0.34f, 0.2f, 0.62f, 31, 3, 3);
 }
@@ -912,24 +746,6 @@ static void fdisc(float cx, float cy, float r, float z, u16 c) {
         tri(cx, cy, cx + cosf(a0) * r, cy + sinf(a0) * r, cx + cosf(a1) * r, cy + sinf(a1) * r, z, c);
     }
 }
-static void drawGun(void) {      // револьвер в руке (ваша модель), отдача при выстреле
-    float ca = cosf(-1.15f), sa = sinf(-1.15f), tilt = 0.25f + gunK * 0.45f, cb = cosf(tilt), sb = sinf(tilt);
-    float cx = 200 - gunK * 8, cy = 150 + gunK * 6, S = 90;
-    for (int i = 0; i < GUNM.nt; i++) {
-        float X[3], Y[3], Zv[3];
-        for (int j = 0; j < 3; j++) {
-            const s16 *p = GUNM.v + GUNM.t[i * 3 + j] * 3;
-            float x = p[0] * 0.001f, y = p[1] * 0.001f, z = p[2] * 0.001f;
-            float xr = x * ca + z * sa, zd = -x * sa + z * ca;
-            float yr = y * cb - zd * sb, zr = y * sb + zd * cb;
-            X[j] = cx + xr * S; Y[j] = cy - yr * S; Zv[j] = -0.25f + zr * 0.12f;
-        }
-        int sh = GUNM.s[i];
-        glColor(GUNM.k[i] ? RGB15(17 * sh / 100, 10 * sh / 100, 4 * sh / 100) : RGB15(14 * sh / 100, 15 * sh / 100, 19 * sh / 100));
-        for (int p = 0; p < 2; p++)
-            for (int j = 0; j < 4; j++) glVertex3f(X[j > 2 ? 2 : j] / 32.0f, Y[j > 2 ? 2 : j] / 32.0f, zmap(Zv[j > 2 ? 2 : j], p));
-    }
-}
 static void drawDone(void) {
     u16 white = RGB(31, 31, 31), gold = RGB(31, 26, 4);
     char buf[24];
@@ -979,13 +795,6 @@ static void render3D(void) {
         float l = sqrtf(lx * lx + ly * ly + lz * lz);
         cFx = lx / l; cFy = ly / l; cFz = lz / l;
         camH = atan2f(cFx, cFz);
-    } else if (inCar) {
-        camH = hd;
-        float cfx = sinf(hd), cfz = cosf(hd);
-        cEx = carX + cfx * 0.25f; cEy = 1.2f + (hit ? sinf(hit * 2.0f) * 0.05f : 0.0f); cEz = carZ + cfz * 0.25f;
-        float lx = cfx * 14.0f, ly = 1.15f - cEy, lz = cfz * 14.0f;
-        float l = sqrtf(lx * lx + ly * ly + lz * lz);
-        cFx = lx / l; cFy = ly / l; cFz = lz / l;
     } else {
         camH += wrapA(hd - camH) * 0.1f;
         float cfx = sinf(camH), cfz = cosf(camH);
@@ -1087,7 +896,7 @@ static void render3D(void) {
         rail(i, j, WALL, 1.1f, rl);
         rail(i, j, -WALL, 1.1f, rl);
         for (int n = 0; n < 10; n++) if (obI[n] == i) drawObst(n);
-        for (int n = 0; n < 7; n++) if (rcI[n] == i && !rcT[n]) drawCrate(n);
+        for (int n = 0; n < 3; n++) if (rcI[n] == i && !rcT[n]) drawCrate(n);
 
         for (int s = -1; s <= 1; s += 2) {
             unsigned h = hsh((unsigned)(i * 2 + (s > 0)));
@@ -1141,7 +950,6 @@ static void render3D(void) {
 
     // соперники
     for (int n = 0; n < 3; n++) {
-        if (cars[n].out) continue;
         float ds = cars[n].z - pos;
         if (ds < -TOTAL / 2) ds += TOTAL;
         if (ds > TOTAL / 2) ds -= TOTAL;
@@ -1153,17 +961,8 @@ static void render3D(void) {
         }
     }
     // игрок
-    if (!inCar || state == ST_MENU) carDeco(carX, carZ, sinf(hd), cosf(hd), carIdx);
-    if (!inCar || state == ST_MENU) drawModel(&CARM[carIdx], carX, carZ, sinf(hd), cosf(hd), PAINT[carIdx][0], hit ? 8 : PAINT[carIdx][1], hit ? 0 : PAINT[carIdx][2]);
-    for (int i = 0; i < 64; i++) if (fxs[i].l > 0) {   // частицы-плашки лицом к камере
-        const Fx *f = &fxs[i];
-        float k = 1.0f - (float)f->l / f->L, sz = f->s * (1.0f + k * f->gr) * 0.5f, dim = 1.0f - 0.6f * k;
-        glColor(RGB15((int)(f->r * dim), (int)(f->g * dim), (int)(f->b * dim)));
-        V(f->x - cRx * sz - cUx * sz, f->y - cUy * sz, f->z - cRz * sz - cUz * sz);
-        V(f->x + cRx * sz - cUx * sz, f->y - cUy * sz, f->z + cRz * sz - cUz * sz);
-        V(f->x + cRx * sz + cUx * sz, f->y + cUy * sz, f->z + cRz * sz + cUz * sz);
-        V(f->x - cRx * sz + cUx * sz, f->y + cUy * sz, f->z - cRz * sz + cUz * sz);
-    }
+    carDeco(carX, carZ, sinf(hd), cosf(hd), carIdx);
+    drawModel(&CARM[carIdx], carX, carZ, sinf(hd), cosf(hd), PAINT[carIdx][0], hit ? 8 : PAINT[carIdx][1], hit ? 0 : PAINT[carIdx][2]);
     glEnd();
 
     // HUD поверх 3D
@@ -1186,26 +985,13 @@ static void render3D(void) {
         gtext(buf, 256 - 6 - tlen(buf) * 8 + 2, 6, 2, white);
         if (state == ST_COUNT) { snprintf(buf, sizeof buf, "%d", (countT + 59) / 60); gtextc(buf, 128, 62, 12, gold); }
         if (state == ST_RACE && raceT < 50) gtextc("GO!", 128, 70, 9, RGB(10, 31, 10));
-        if (hasGun && state != ST_DONE) {
-                        drawGun();
-        }
         if (msgT > 0 && state == ST_RACE) gtextc(msg, 128, 130, 3, RGB(31, 10, 10));
-        if (inCar && state != ST_MENU) {   // салон: крыша, стойки, торпедо, зеркало
-            u16 dk = RGB(1, 2, 2), dg = RGB(3, 4, 5), li = RGB(8, 10, 13);
-            sq(0, 0, 256, 11, 0.4f, dk, dk); sq(0, 0, 24, 40, 0.4f, dk, dk); sq(0, 40, 14, 100, 0.4f, dk, dk);
-            sq(232, 0, 24, 40, 0.4f, dk, dk); sq(242, 40, 14, 100, 0.4f, dk, dk);
-            sq(0, 150, 256, 42, 0.4f, dg, dg); sq(0, 150, 256, 2, 0.38f, li, li);
-            sq(102, 11, 52, 15, 0.38f, dg, dg); sq(104, 13, 48, 11, 0.36f, RGB(9, 12, 16), RGB(9, 12, 16));
-            snprintf(buf, sizeof buf, "%d", (int)speed); gtextc(buf, 128, 164, 3, RGB(31, 26, 4));
-            gtextc("KM/H", 128, 182, 1, RGB(18, 20, 23));
-        }
         if (state != ST_DONE || wrecked) {   // полоска ХП
             u16 hc = hp > 60 ? RGB(8, 28, 12) : hp > 30 ? RGB(31, 26, 3) : RGB(31, 8, 8);
             gtext("HP", 6, 24, 1, white);
             sq(20, 23, 66, 10, 0.1f, RGB(0, 0, 0), RGB(0, 0, 0));
             sq(22, 25, 62, 6, 0.05f, RGB(8, 8, 9), RGB(8, 8, 9));
             if (hp > 0) sq(22, 25, 62.0f * hp / 100.0f, 6, 0.02f, hc, hc);
-            if (shield > 0) gtext("SHIELD", 92, 24, 1, RGB(15, 26, 31));
         }
         if (hp < 30 && hp > 0 && (state == ST_RACE || state == ST_COUNT))   // дым из-под капота
             for (int n = 0; n < 6; n++) {
@@ -1255,7 +1041,7 @@ static void drawMenu(void) {
         rect(botBuf, x - (r - 2), 174, 2 * (r - 2) + 1, r - 2, TH[i].grass[0]);
     }
     textc(botBuf, "TAP OR D-PAD + A", 128, 186, 1, RGB(20, 21, 26));
-    textc(botBuf, "BUILD 6", 228, 186, 1, RGB(12, 13, 18));   // метка сборки: видно, какая версия запущена
+    textc(botBuf, "BUILD 7", 228, 186, 1, RGB(12, 13, 18));   // метка сборки: видно, какая версия запущена
 }
 
 // руль: спрайт из картинки, поворот вокруг центра (обратное отображение, фиксированная точка 8.8)
@@ -1319,7 +1105,6 @@ static void drawCockpit(void) {
     }
     disc(botBuf, mapX[0], mapY[0], 2, RGB(31, 31, 31));
     for (int n = 0; n < 3; n++) {
-        if (cars[n].out) continue;
         int idx = ((int)(cars[n].z / STEP)) % MN;
         disc(botBuf, mapX[idx], mapY[idx], 3, RGB(2, 2, 4));
         disc(botBuf, mapX[idx], mapY[idx], 2, RGB(cars[n].r, cars[n].g, cars[n].b));
@@ -1342,19 +1127,6 @@ static void drawCockpit(void) {
     disc(botBuf, kx - 2, ky - 2, 5, RGB(19, 20, 25));
     disc(botBuf, kx - 3, ky - 3, 2, RGB(29, 29, 31));
 
-    // бардачок: тап — открыть, ещё тап — взять револьвер (L/R стреляют, автонаводка), ещё тап — вернуть
-    rect(botBuf, 144, 8, 42, 34, RGB(5, 6, 9));
-    rect(botBuf, 144, 8, 42, 1, RGB(14, 15, 20)); rect(botBuf, 144, 41, 42, 1, RGB(14, 15, 20));
-    rect(botBuf, 144, 8, 1, 34, RGB(14, 15, 20)); rect(botBuf, 185, 8, 1, 34, RGB(14, 15, 20));
-    if (!gb) { rect(botBuf, 158, 35, 14, 3, RGB(19, 20, 25));  }
-    else {
-        rect(botBuf, 146, 10, 38, 30, RGB(1, 1, 2));
-        if (hasGun) textc(botBuf, "PUT BACK", 165, 22, 1, RGB(31, 26, 0));
-        else {   // револьвер в бардачке
-            rect(botBuf, 155, 20, 20, 4, RGB(15, 16, 20)); rect(botBuf, 169, 17, 6, 3, RGB(11, 12, 15));
-            disc(botBuf, 164, 23, 4, RGB(10, 11, 14)); rect(botBuf, 156, 24, 6, 10, RGB(17, 9, 3));
-        }
-    }
     // тумблер нитро: хромированный рычаг с красной откидной крышкой на петле справа
     {
         u16 ch = RGB(24, 25, 28), hi = RGB(31, 31, 31), sh = RGB(10, 10, 13);
@@ -1375,23 +1147,8 @@ static void drawCockpit(void) {
         }
         disc(botBuf, 175, 77, 2, RGB(2, 2, 4)); disc(botBuf, 175, 77, 1, ch);   // винт петли
         rect(botBuf, 153, 87, 24, 3, RGB(2, 2, 4));
-        if (hasGun) for (int i = 0; i < 6; i++) rect(botBuf, 146 + i * 6, 46, 4, 5, i < ammo ? RGB(31, 26, 0) : RGB(6, 6, 9));
         if (nitLock) rect(botBuf, 153, 87, (int)(24 * (600 - nitLock) / 600), 3, RGB(28, 5, 5));
         else rect(botBuf, 153, 87, (int)(24 * nitro / 100), 3, nit ? RGB(31, 26, 2) : RGB(6, 18, 31));
-    }
-    // радио: вертикальная панель внизу слева, как кнопки стеклоподъёмника (верх: следующая песня, низ: предыдущая)
-    rect(botBuf, 2, 118, 22, 60, RGB(3, 3, 6)); rect(botBuf, 3, 119, 20, 58, RGB(6, 6, 9));
-    rect(botBuf, 5, 121, 16, 15, RGB(10, 10, 13)); rect(botBuf, 5, 160, 16, 15, RGB(10, 10, 13));
-    for (int q = 0; q < 5; q++) {
-        rect(botBuf, 13 - q, 125 + q * 2, 1 + q * 2, 2, RGB(24, 25, 28));
-        rect(botBuf, 13 - q, 171 - q * 2, 1 + q * 2, 2, RGB(24, 25, 28));
-    }
-    rect(botBuf, 5, 139, 16, 19, RGB(2, 6, 4));
-    { char nb[2] = {rad < 3 ? (char)('1' + rad) : '-', 0}; textc(botBuf, nb, 13, 143, 2, rad < 3 ? RGB(10, 31, 16) : RGB(12, 12, 14)); }
-    if (hasGun) {   // цель автонаводки на мини-карте
-        int ti = ((int)(cars[tgt].z / STEP)) % MN, tx = mapX[ti], ty = mapY[ti];
-        line(botBuf, tx - 8, ty, tx - 4, ty, RGB(31, 31, 31)); line(botBuf, tx + 4, ty, tx + 8, ty, RGB(31, 31, 31));
-        line(botBuf, tx, ty - 8, tx, ty - 4, RGB(31, 31, 31)); line(botBuf, tx, ty + 4, tx, ty + 8, RGB(31, 31, 31));
     }
 }
 
@@ -1425,7 +1182,7 @@ int main(void) {
         int steps = vbl - lastV; lastV = vbl;   // если кадр не уложился в 1/60 с, шаги игры догоняют время
         if (steps < 1) steps = 1;
         if (steps > 3) steps = 3;
-        for (int q = 0; q < steps; q++) { update(); musicTick(); }
+        for (int q = 0; q < steps; q++) { update(); sfxTick(); }
         if (state == ST_MENU) drawMenu(); else drawCockpit();
         render3D();
         glFlush(0);
